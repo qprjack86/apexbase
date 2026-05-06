@@ -14,7 +14,7 @@ For general GitHub Actions best practices, rely on
 ### Runner and Node.js
 
 - **Runner**: `ubuntu-latest` for all jobs
-- **Node.js**: Version `24` with `npm` caching
+- **Node.js**: Version `24` with `npm` caching — **never use `20` or older** (Node.js 20 reached EOL April 2026)
 - **Dependencies**: `npm ci` (not `npm install`)
 
 ### Permissions
@@ -36,15 +36,15 @@ For general GitHub Actions best practices, rely on
 - Pin to **major version tags** (e.g., `@v6`), not `@main` or `@latest`
 - Use current versions:
 
-| Action                              | Version |
-| ----------------------------------- | ------- |
-| `actions/checkout`                  | `@v6`   |
-| `actions/setup-node`                | `@v6`   |
-| `actions/upload-artifact`           | `@v4`   |
-| `actions/download-artifact`         | `@v4`   |
-| `actions/cache`                     | `@v4`   |
-| `actions/github-script`             | `@v8`   |
-| `peter-evans/create-pull-request`   | `@v8`   |
+| Action                            | Version |
+| --------------------------------- | ------- |
+| `actions/checkout`                | `@v6`   |
+| `actions/setup-node`              | `@v6`   |
+| `actions/upload-artifact`         | `@v4`   |
+| `actions/download-artifact`       | `@v4`   |
+| `actions/cache`                   | `@v4`   |
+| `actions/github-script`           | `@v8`   |
+| `peter-evans/create-pull-request` | `@v8`   |
 
 ### Naming and Structure
 
@@ -66,14 +66,13 @@ concurrency:
 
 ## Existing Workflows
 
-| Workflow                        | Purpose                                           | Trigger                     |
-| ------------------------------- | ------------------------------------------------- | --------------------------- |
-| `ci.yml`                        | Required PR check: lint + all Node.js validators  | PR + push to main/feature   |
-| `link-check.yml`                | Broken link detection in site docs                | Changes to site/ + weekly   |
-| `docs.yml`                      | Astro Starlight site deployment to Pages          | Push to main (site/)        |
-| `weekly-maintenance.yml`        | AVM version audit + docs freshness checks         | Weekly (Mon 07:00) + manual |
-| `azure-deprecation-tracker.yml` | Azure deprecation monitoring                      | Weekly (Mon 06:00) + manual |
-| `excalidraw-svg-export.yml`     | REMOVED — Draw.io is now the default diagram tool | —                           |
+| Workflow                        | Purpose                                          | Trigger                     |
+| ------------------------------- | ------------------------------------------------ | --------------------------- |
+| `ci.yml`                        | Required PR check: lint + all Node.js validators | PR + push to main/feature   |
+| `link-check.yml`                | Broken link detection in site docs               | Changes to site/ + weekly   |
+| `docs.yml`                      | Astro Starlight site deployment to Pages         | Push to main (site/)        |
+| `weekly-maintenance.yml`        | AVM version audit + docs freshness checks        | Weekly (Mon 07:00) + manual |
+| `azure-deprecation-tracker.yml` | Azure deprecation monitoring                     | Weekly (Mon 06:00) + manual |
 
 ## Validation Scripts
 
@@ -105,3 +104,4 @@ Workflows run these project validators:
 | Broad triggers (no path filter) | Scope with `paths:` to relevant files      |
 | Duplicate validation logic      | Reuse existing validator scripts           |
 | `actions/upload-artifact@v3`    | Use `@v4` (v3 is deprecated)               |
+| `node-version: "20"` or older   | Use `node-version: "24"` — Node.js 20 is EOL (April 2026) |

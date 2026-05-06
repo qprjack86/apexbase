@@ -3,7 +3,16 @@ set -e
 
 # ─── Progress Tracking Helpers ───────────────────────────────────────────────
 
-TOTAL_STEPS=12
+# Compute total steps dynamically from step_start calls in this script
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+TOTAL_STEPS=0
+if [[ -r "$SCRIPT_PATH" ]]; then
+    TOTAL_STEPS=$(grep -Ec '^step_start ' "$SCRIPT_PATH" || true)
+fi
+# Fallback if grep fails
+if [[ "$TOTAL_STEPS" -eq 0 ]]; then
+    TOTAL_STEPS=13
+fi
 CURRENT_STEP=0
 SETUP_START=$(date +%s)
 STEP_START=0
@@ -118,7 +127,7 @@ if command -v deno &>/dev/null; then
     fi
     # Pre-cache drawio MCP server dependencies to eliminate first-start latency.
     # Must run from the project dir so deno.json import map is resolved correctly.
-    DRAWIO_DIR="${PWD}/mcp/drawio-mcp-server"
+    DRAWIO_DIR="${PWD}/tools/mcp-servers/drawio"
     if [ -f "$DRAWIO_DIR/deno.json" ]; then
         (cd "$DRAWIO_DIR" && deno install) 2>/dev/null \
             && printf "        ✅ drawio-mcp-server deps cached\n" \
@@ -194,7 +203,7 @@ pwsh -NoProfile -Command "
 # ─── Step 8: Azure Pricing MCP Server ────────────────────────────────────────
 
 step_start "💰" "Setting up Azure Pricing MCP Server..."
-MCP_DIR="${PWD}/mcp/azure-pricing-mcp"
+MCP_DIR="${PWD}/tools/mcp-servers/azure-pricing"
 if [ -d "$MCP_DIR" ]; then
     if [ ! -f "$MCP_DIR/.venv/bin/pip" ]; then
         rm -rf "$MCP_DIR/.venv" 2>/dev/null || true
@@ -260,7 +269,54 @@ else
     step_warn "requirements.txt not found"
 fi
 
-# ─── Step 11: Azure CLI extension install behavior ─────────────────────────
+# ─── Step 11: apex-recall CLI ────────────────────────────────────────────────
+
+step_start "🔍" "Installing apex-recall CLI..."
+APEX_RECALL_DIR="${PWD}/tools/apex-recall"
+if [ -d "$APEX_RECALL_DIR" ]; then
+    UV_BIN=$(command -v uv 2>/dev/null || echo "${HOME}/.local/bin/uv")
+    if [ -x "$UV_BIN" ]; then
+        if "$UV_BIN" pip install --system --quiet -e "$APEX_RECALL_DIR" 2>&1; then
+            if apex-recall --version >/dev/null 2>&1; then
+                step_done "apex-recall $(apex-recall --version 2>&1 | awk '{print $2}') installed"
+            else
+                step_warn "apex-recall installed but --version check failed"
+            fi
+        else
+            step_warn "uv pip install failed for apex-recall"
+        fi
+    else
+        if pip3 install --quiet -e "$APEX_RECALL_DIR" 2>&1; then
+            step_done "apex-recall installed via pip3"
+        else
+            step_warn "pip3 install failed for apex-recall"
+        fi
+    fi
+else
+    step_warn "apex-recall directory not found at $APEX_RECALL_DIR"
+fi
+
+# ─── Step 12: Gitleaks (secret scanner) ────────────────────────────────────
+
+step_start "🔐" "Installing gitleaks secret scanner..."
+GITLEAKS_VERSION=$(curl -fsSL "https://api.github.com/repos/gitleaks/gitleaks/releases/latest" 2>/dev/null | jq -r '.tag_name' 2>/dev/null | sed 's/^v//' || echo '')
+# Map uname -m to the gitleaks archive architecture label
+case "$(uname -m)" in
+    aarch64|arm64) GITLEAKS_ARCH="arm64" ;;
+    *)             GITLEAKS_ARCH="x64"   ;;
+esac
+if [ -n "$GITLEAKS_VERSION" ] && [ "$GITLEAKS_VERSION" != "null" ]; then
+    if curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" \
+        | sudo tar -xz -C /usr/local/bin gitleaks 2>/dev/null; then
+        step_done "gitleaks ${GITLEAKS_VERSION} installed (${GITLEAKS_ARCH})"
+    else
+        step_warn "gitleaks binary download failed (pre-commit hook will soft-skip)"
+    fi
+else
+    step_warn "gitleaks version lookup failed (pre-commit hook will soft-skip)"
+fi
+
+# ─── Step 13: Azure CLI extension install behavior ─────────────────────────
 
 step_start "☁️ " "Configuring Azure CLI extension install behavior..."
 if az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors 2>/dev/null \
@@ -271,7 +327,7 @@ else
     step_warn "Azure CLI config update failed"
 fi
 
-# ─── Step 12: MCP config & final verification ─────────────────────────────
+# ─── Step 14: MCP config & final verification ─────────────────────────────
 
 step_start "🔍" "Verifying installations & MCP config..."
 
@@ -287,9 +343,9 @@ config_path = Path(sys.argv[1])
 
 default_azure_pricing = {
     "type": "stdio",
-    "command": "${workspaceFolder}/mcp/azure-pricing-mcp/.venv/bin/python",
+    "command": "${workspaceFolder}/tools/mcp-servers/azure-pricing/.venv/bin/python",
     "args": ["-m", "azure_pricing_mcp"],
-    "cwd": "${workspaceFolder}/mcp/azure-pricing-mcp/src",
+    "cwd": "${workspaceFolder}/tools/mcp-servers/azure-pricing/src",
 }
 
 default_github = {
@@ -300,7 +356,7 @@ default_github = {
 default_drawio = {
     "type": "stdio",
     "command": "deno",
-    "args": ["run", "-P", "--no-check", "--cached-only", "${workspaceFolder}/mcp/drawio-mcp-server/src/index.ts"],
+    "args": ["run", "-P", "--no-check", "--cached-only", "${workspaceFolder}/tools/mcp-servers/drawio/src/index.ts"],
 }
 
 data = {"servers": {}}
@@ -337,6 +393,7 @@ printf "        %-15s %s\n" "graphviz:" "$(dot -V 2>&1 | head -n1 || echo '❌ n
 printf "        %-15s %s\n" "dos2unix:" "$(dos2unix --version 2>&1 | head -n1 || echo '❌ not installed')"
 printf "        %-15s %s\n" "k6:" "$(k6 version 2>/dev/null || echo '❌ not installed')"
 printf "        %-15s %s\n" "Deno:" "$(deno --version 2>/dev/null | head -n1 || echo '❌ not installed')"
+printf "        %-15s %s\n" "gitleaks:" "$(gitleaks version 2>/dev/null || echo '❌ not installed')"
 printf "        %-15s %s\n" "terraform-mcp:" "$(( terraform-mcp-server --version 2>/dev/null || /go/bin/terraform-mcp-server --version 2>/dev/null ) | head -2 | tr '\n' ' ' || echo '❌ not installed')"
 
 step_done "All verifications complete"

@@ -161,19 +161,20 @@ Before starting, validate these files exist in `agent-output/{project}/`:
 
 Also read `02-architecture-assessment.md` for SKU/tier context.
 
-## Session State Protocol
+## Session State
 
-**Read** `.github/skills/session-resume/SKILL.digest.md` for the full protocol.
+Run `apex-recall show <project> --json` for full project context. Do not read `00-session-state.json` directly.
 
-- **Context budget**: 3 files at startup (`00-session-state.json` + `04-implementation-plan.md` + `04-governance-constraints.json`)
+- **Context budget**: Read `04-implementation-plan.md` + `04-governance-constraints.json` at startup
 - **My step**: 5
 - **Sub-steps**: `phase_1_preflight` → `phase_1.5_governance` →
   `phase_1.6_compacted` → `phase_2_scaffold` → `phase_3_modules` → `phase_4_lint` →
   `phase_5_challenger` → `phase_6_artifact`
-- **Resume**: Read `00-session-state.json` first. If `steps.5.status = "in_progress"`
-  with a `sub_step`, skip to that checkpoint.
-- **State writes**: Update `00-session-state.json` after each phase.
-  Append significant decisions to `decision_log` (see decision-logging instruction).
+- **Resume**: Use the `apex-recall show` output to detect resume point.
+- **Checkpoints**: `apex-recall checkpoint <project> 5 <phase_name> --json`
+- **Decisions**: `apex-recall decide <project> --decision "<text>" --rationale "<why>" --step 5 --json`
+- **Review audit**: `apex-recall review-audit <project> 5 ... --json`
+- **On completion**: `apex-recall complete-step <project> 5 --json`
 
 ## Workflow
 
@@ -199,6 +200,8 @@ For EACH resource in `04-implementation-plan.md`:
      Do not list blockers in chat text and ask the user to reply.
      The `askQuestions` tool presents an inline form the user fills out in one shot.
      If the user chooses to abort, STOP and present the Return to Step 4 handoff.
+
+**Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 5 phase_1_preflight --json`
 
 ### Phase 1.5: Governance Compliance Mapping (MANDATORY)
 
@@ -244,8 +247,8 @@ Compact the conversation before proceeding to code generation.
    `SKILL.minimal.md` variants (see `context-shredding` skill, >80% tier)
 3. **Do NOT re-read predecessor artifacts** — rely on the summary above
    and the saved `04-preflight-check.md` + `04-governance-constraints.json` on disk
-4. **Update session state** — write `sub_step: "phase_1.6_compacted"` to
-   `00-session-state.json` so resume skips re-loading prior context
+4. **Update session state** — run `apex-recall checkpoint <project> 5 phase_1.6_compacted --json`
+   so resume skips re-loading prior context
 
 ### Phase 2: Progressive Implementation
 
@@ -293,7 +296,7 @@ violations are a hard gate (fix before Phase 4.5).
 ### Phase 4.5: Adversarial Code Review (1–3 passes, complexity-based)
 
 Read `azure-defaults/references/adversarial-review-protocol.md` for lens table and invocation template.
-Check `00-session-state.json` `decisions.complexity` to determine pass count per the review matrix in `adversarial-review-protocol.md`.
+Check `decisions.complexity` from `apex-recall show <project> --json` to determine pass count per the review matrix in `adversarial-review-protocol.md`.
 
 **Complexity routing**:
 
@@ -314,7 +317,11 @@ skip pass 2 if pass 1 has 0 `must_fix` and <2 `should_fix`;
 skip pass 3 if pass 2 has 0 `must_fix`.
 Write results to `challenge-findings-iac-code-pass{N}.json`. Fix any `must_fix` items, re-validate, re-run failing pass.
 
+**Review audit** (MANDATORY): `apex-recall review-audit <project> 5 --passes-executed <N> --json`
+
 Save validation status in `05-implementation-reference.md`. Run `npm run lint:artifact-templates`.
+
+**On completion** (MANDATORY): `apex-recall complete-step <project> 5 --json`
 
 ## File Structure
 

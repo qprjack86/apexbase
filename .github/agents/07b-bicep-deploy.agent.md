@@ -79,7 +79,6 @@ Context tiers: follow context-shredding skill.
 2. Read `.github/skills/azure-artifacts/SKILL.digest.md` — H2 template for `06-deployment-summary.md`
 3. Read `.github/skills/iac-common/references/circuit-breaker.md` — failure taxonomy and stopping rules
 4. Read `.github/skills/iac-common/references/deploy-shared-workflow.md` — shared deploy protocol
-5. Read `.github/skills/session-resume/SKILL.digest.md` — session state protocol
 
 ## Shared Deploy Protocol
 
@@ -125,9 +124,17 @@ Before starting, validate:
 
 ## Session State
 
-Read `.github/skills/session-resume/SKILL.digest.md`. Step: 6.
-Sub-steps: `phase_1_auth` → `phase_2_preview` →
-`phase_3_deploy` → `phase_4_verify` → `phase_5_artifact`.
+Run `apex-recall show <project> --json` for full project context. Do not read `00-session-state.json` directly.
+
+- **My step**: 6
+- **Sub-steps**: `phase_1_auth` → `phase_2_preview` →
+  `phase_3_deploy` → `phase_4_verify` → `phase_5_artifact`
+- **Checkpoints**: `apex-recall checkpoint <project> 6 <phase_name> --json`
+- **Decisions**: `apex-recall decide <project> --decision "<text>" --rationale "<why>" --step 6 --json`
+  Record: deployment strategy (azd/standalone), target subscription, resource group, skip-validation decisions.
+- **Findings**: `apex-recall finding <project> --add "<text>" --json`
+  Record: deployment blockers, what-if warnings, policy violations found during deploy.
+- **On completion**: `apex-recall complete-step <project> 6 --json`
 
 ## Azure CLI Token Validation
 
@@ -153,7 +160,7 @@ bicep build infra/bicep/{project}/main.bicep
 
 If errors → STOP, report, hand off to Bicep Code agent.
 
-> **Skip-Validation shortcut**: When `00-session-state.json` confirms
+> **Skip-Validation shortcut**: When `apex-recall show <project> --json` confirms
 > `steps.5.status == "complete"` and the Bicep files have not changed since
 > Step 5, you may skip `bicep build` and `bicep lint` to avoid redundant
 > validation. The generated `deploy.ps1` should include a `-SkipValidation`
@@ -227,6 +234,9 @@ Then use `askQuestions` to gather the decision:
      mark as `recommended`)
 - If the user chooses to abort: stop and present details for review
 - If the user chooses to deploy: proceed with deployment execution
+  **Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 6 phase_2_preview --json`
+  **Decisions** (MANDATORY):
+  `apex-recall decide <project> --decision "Deploy approved" --rationale "<change summary>" --step 6 --json`
 
 ## Deployment Execution
 
@@ -284,6 +294,8 @@ az deployment group create \
 Query deployed resources via Azure Resource Graph. Verify all are in `Succeeded` provisioning state.
 Check resource health. Capture key outputs (endpoints, IDs — redact secrets).
 
+**Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 6 phase_4_verify --json`
+
 If what-if returns no changes, report and confirm with the user.
 If what-if fails due to missing RG, create it first and retry once.
 
@@ -296,6 +308,8 @@ Bicep-specific: what-if fails if RG doesn't exist (create first); RBAC errors �
 
 `agent-output/{project}/06-deployment-summary.md` — copy-then-fill from template.
 Validation: `npm run lint:artifact-templates`.
+
+**On completion** (MANDATORY): `apex-recall complete-step <project> 6 --json`
 
 ## Validation Checklist
 

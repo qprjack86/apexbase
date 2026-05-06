@@ -1,7 +1,7 @@
 ---
 description: "Review all published docs for accuracy, UX, and contradictions using three independent reviewers, then consolidate into an actionable triage report."
 agent: agent
-tools: vscode, execute, read, agent, edit, search, web, azure-mcp/search, 'microsoft-learn/*', todo
+tools: vscode, execute, read, agent, search, web, 'microsoft-learn/*'
 argument-hint: "Optional: scope to a specific docs section (e.g., 'how-it-works only')"
 ---
 
@@ -22,7 +22,7 @@ context, then reconciliation into a prioritised triage report.
 - `site/public/architecture-explorer.html` (interactive component — accuracy,
   a11y, responsive, legend vs. repo reality).
 
-**Out of scope:** `tests/exec-plans/`, `agent-output/`, `site/public/demo/*` raw
+**Out of scope:** `tools/tests/exec-plans/`, `agent-output/`, `site/public/demo/*` raw
 fixtures, `site/public/downloads/`.
 
 ### Step 0 — Build file inventory dynamically
@@ -33,34 +33,36 @@ hardcoded table — the sidebar changes over time.
 
 Expected sections (for reference, not as source of truth):
 
-- Landing, Getting Started, Concepts (How It Works + Workflow), Guides (Prompt Guide +
-  Troubleshooting), Reference (Glossary, FAQ), Project (Contributing, Changelog)
+- Landing, Getting Started, Concepts (How It Works + Workflow), Guides (Prompt Guide,
+  Troubleshooting, Session Debugging, Security Baseline, Cost Governance, azd Deployment,
+  Agent Hooks, E2E Testing), Reference (FAQ, Validation & Linting, Architecture Explorer,
+  Glossary, Resources & Downloads), Project (Contributing, Changelog),
+  Demo (Il-Pastizzeria ta' Mario)
 
 Known filename note: `four-pillars.md` renders as "Core Concepts" in the nav.
 
 ### Source-of-truth files for cross-referencing
 
 Reviewers validate docs claims against these files. **Counts** come from
-`.github/count-manifest.json` (computed from globs) — never hard-code numbers in
+`tools/registry/count-manifest.json` (computed from globs) — never hard-code numbers in
 findings; compute them from the manifest's `computed_from` patterns at review
 time.
 
-| File                                                   | What it proves                                                 |
-| ------------------------------------------------------ | -------------------------------------------------------------- |
-| `.github/count-manifest.json`                          | **Authoritative** entity counts (agents, subagents, skills, …) |
-| `.github/agents/*.agent.md`                            | Top-level agent names                                          |
-| `.github/agents/_subagents/*.agent.md`                 | Subagent names                                                 |
-| `.github/skills/*/SKILL.md`                            | Skill names                                                    |
-| `.github/instructions/*.instructions.md`               | Instruction file names                                         |
-| `.github/prompts/*.prompt.md`                          | Prompt names                                                   |
-| `.github/agent-registry.json`                          | Agent → file/model/skills mapping                              |
-| `.github/skill-affinity.json`                          | Skill → agent affinity weights                                 |
-| `.vscode/mcp.json`                                     | MCP server names and config                                    |
-| `package.json`                                         | Validation script names                                        |
-| `site/astro.config.mjs`                                | Sidebar structure and published page list                      |
-| `site/public/architecture-explorer-graph.json`         | Graph node/edge canonical data (if present)                    |
-| `tests/exec-plans/tech-debt-tracker.md`                | Known tech-debt items (cross-check "stale promise" findings)   |
-| `AGENTS.md`                                            | Project conventions table of contents                          |
+| File                                           | What it proves                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------- |
+| `tools/registry/count-manifest.json`           | **Authoritative** entity counts (agents, subagents, skills, …) |
+| `.github/agents/*.agent.md`                    | Top-level agent names                                          |
+| `.github/agents/_subagents/*.agent.md`         | Subagent names                                                 |
+| `.github/skills/*/SKILL.md`                    | Skill names                                                    |
+| `.github/instructions/*.instructions.md`       | Instruction file names                                         |
+| `.github/prompts/*.prompt.md`                  | Prompt names                                                   |
+| `tools/registry/agent-registry.json`           | Agent → file/model/skills mapping                              |
+| `.vscode/mcp.json`                             | MCP server names and config                                    |
+| `package.json`                                 | Validation script names                                        |
+| `site/astro.config.mjs`                        | Sidebar structure and published page list                      |
+| `site/public/architecture-explorer-graph.json` | Graph node/edge canonical data (if present)                    |
+| `tools/tests/exec-plans/tech-debt-tracker.md`  | Known tech-debt items (cross-check "stale promise" findings)   |
+| `AGENTS.md`                                    | Project conventions table of contents                          |
 
 ## Workflow
 
@@ -92,7 +94,7 @@ structured findings list.
 > 1. **Factual accuracy** — Do agent names, skill names, MCP server names,
 >    and CLI commands match reality? Cross-reference the source-of-truth files.
 >    For any numeric count in the docs, compute the expected value from
->    `.github/count-manifest.json` globs and flag mismatches.
+>    `tools/registry/count-manifest.json` globs and flag mismatches.
 > 2. **Internal consistency** — Do cross-page references agree? Are tables, lists,
 >    and terminology consistent across files? Does the workflow step numbering
 >    (including Step 3.5 Governance) appear correctly everywhere?

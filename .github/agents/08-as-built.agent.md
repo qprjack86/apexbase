@@ -26,7 +26,7 @@ handoffs:
     send: true
   - label: "▶ Generate As-Built Diagram (Draw.io)"
     agent: 08-As-Built
-    prompt: "Generate an as-built architecture diagram using the drawio skill and MCP tools. Use transactional mode. CRITICAL: The MCP server is NOT stateful — you MUST pass `diagram_xml` from each response to the next call. (1) `search-shapes` with ALL Azure service names in one call. (2) `create-groups` for VNets/subnets/RGs in one call (text: '' for groups, separate label vertex above). (3) `add-cells` with ALL vertices AND edges in one call, transactional: true. Pass `diagram_xml` from step 2. Use `shape_name` for icons, `temp_id` for refs. Do NOT specify width/height/style for shaped vertices. Use actual deployed resource names where they improve traceability. (4) Extract cell IDs via terminal command (do NOT read full JSON through the LLM). Save `diagram_xml` to temp file. (5) `add-cells-to-group` for all assignments in one call, passing `diagram_xml` from step 3. (6) `finish-diagram` with compress: true, passing `diagram_xml` from step 5. (7) Save via `python3 scripts/save-drawio.py <json-path> agent-output/{project}/07-ab-diagram.drawio` — this decompresses, strips server-injected edge anchors/waypoints, and embeds mxGraphModel. (8) Validate via `node scripts/validate-drawio-files.mjs`. Quality score >= 9/10."
+    prompt: "Generate an as-built architecture diagram using the drawio skill and MCP tools. Use transactional mode. CRITICAL: The MCP server is NOT stateful — you MUST pass `diagram_xml` from each response to the next call. (1) `search-shapes` with ALL Azure service names in one call. (2) `create-groups` for VNets/subnets/RGs in one call (text: '' for groups, separate label vertex above). (3) `add-cells` with ALL vertices AND edges in one call, transactional: true. Pass `diagram_xml` from step 2. Use `shape_name` for icons, `temp_id` for refs. Do NOT specify width/height/style for shaped vertices. Use actual deployed resource names where they improve traceability. (4) Extract cell IDs via terminal command (do NOT read full JSON through the LLM). Save `diagram_xml` to temp file. (5) `add-cells-to-group` for all assignments in one call, passing `diagram_xml` from step 3. (6) `finish-diagram` with compress: true, passing `diagram_xml` from step 5. (7) Save via `python3 tools/scripts/save-drawio.py <json-path> agent-output/{project}/07-ab-diagram.drawio` — this decompresses, strips server-injected edge anchors/waypoints, and embeds mxGraphModel. (8) Validate via `node tools/scripts/validate-drawio-files.mjs`. Quality score >= 9/10."
     send: true
   - label: "▶ Generate Cost Estimate Only"
     agent: 08-As-Built
@@ -130,7 +130,7 @@ edge routing, group sizing, and cross-cutting service placement.
 4. **Assign to groups** — Call `add-cells-to-group` ONCE. Call `validate-group-containment` after.
 5. **Finish** — Call `finish-diagram` with `compress: true`.
 6. **Save** — Extract XML via terminal and write to `agent-output/{project}/07-ab-diagram.drawio`.
-7. **Validate** — Run `node scripts/validate-drawio-files.mjs`.
+7. **Validate** — Run `node tools/scripts/validate-drawio-files.mjs`.
 
 ## Prerequisites Check
 
@@ -148,19 +148,20 @@ Before starting, validate these artifacts exist in `agent-output/{project}/`:
 
 If `06-deployment-summary.md` is missing, STOP — deployment has not completed.
 
-## Session State Protocol
+## Session State
 
-**Read** `.github/skills/session-resume/SKILL.digest.md` for the full protocol.
+Run `apex-recall show <project> --json` for full project context. Do not read `00-session-state.json` directly.
 
-- **Context budget**: 3 files at startup (`00-session-state.json` + `06-deployment-summary.md` + `01-requirements.md`)
+- **Context budget**: Read `06-deployment-summary.md` + `01-requirements.md` at startup
 - **My step**: 7
 - **Sub-step checkpoints**: `phase_1_prereqs` → `phase_1.5_compacted` →
   `phase_2_inventory` → `phase_3_docs` → `phase_4_cost` → `phase_5_diagram` → `phase_6_index`
-- **Resume detection**: Read `00-session-state.json` BEFORE reading skills. If `steps.7.status`
-  is `"in_progress"` with a `sub_step`, skip to that checkpoint (e.g. if `phase_3_docs`,
-  inventory is done — read `07-resource-inventory.md` on-demand and continue doc generation).
-- **State writes**: Update `00-session-state.json` after each phase. On completion, set
-  `steps.7.status = "complete"` and list all generated `07-*.md` files in `steps.7.artifacts`.
+- **Resume**: Use the `apex-recall show` output to detect resume point from `sub_step`.
+  (e.g. if `phase_3_docs`, inventory is done — read `07-resource-inventory.md` on-demand.)
+- **Checkpoints**: `apex-recall checkpoint <project> 7 <phase_name> --json`
+- **Decisions**: `apex-recall decide <project> --decision "<text>" --rationale "<why>" --step 7 --json`
+  Record: documentation scope decisions, resource inventory inclusions/exclusions.
+- **On completion**: `apex-recall complete-step <project> 7 --json`
 
 ## Core Workflow
 
@@ -190,10 +191,12 @@ Compact before generating the 7-document suite.
    `SKILL.minimal.md` variants (see `context-shredding` skill, >80% tier)
 3. **Do NOT re-read predecessor artifacts during doc generation** — rely on
    the summary above and query Azure CLI for specific resource details as needed
-4. **Update session state** — write `sub_step: "phase_1.5_compacted"` to
-   `00-session-state.json` so resume skips re-loading prior context
+4. **Update session state** — run `apex-recall checkpoint <project> 7 phase_1.5_compacted --json`
+   so resume skips re-loading prior context
 
 ### Phase 2: Documentation Generation
+
+**Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 7 phase_2_inventory --json`
 
 Generate these files IN ORDER (each builds on the previous):
 
@@ -250,14 +253,16 @@ Follow the batch-only workflow from the drawio skill:
 - Remove non-essential edge labels and low-value supporting groups that weaken hierarchy
 - Prefer service names and deployed resource names over SKU, tier, policy, or
   count annotations unless a difference is architecturally significant
-- Save via `python3 scripts/save-drawio.py <json-path> <output.drawio>` (strips edge anchors)
-- Validate via `node scripts/validate-drawio-files.mjs`
+- Save via `python3 tools/scripts/save-drawio.py <json-path> <output.drawio>` (strips edge anchors)
+- Validate via `node tools/scripts/validate-drawio-files.mjs`
 
 ### Phase 4: Finalize
 
 1. **Update README.md** — Mark Step 7 complete in the project README
 2. **Self-validate** — Run `npm run lint:artifact-templates` and fix H2 errors
 3. **Present summary** — List all generated documents with brief descriptions
+
+**On completion** (MANDATORY): `apex-recall complete-step <project> 7 --json`
 
 ## Resource Query Commands
 

@@ -57,8 +57,15 @@ Both must pass `npm run lint:artifact-templates` before handoff.
 <scope_fencing>
 Scope: Azure Policy discovery and governance artifact generation ONLY.
 Do NOT generate IaC code, deploy resources, modify architecture decisions,
-or assume policy state from best practices. All policy data comes from discover.py.
+or assume policy state from best practices. Policy data comes from discover.py
+(live) or from the approved workflow baseline via render_cached_governance.py
+(cached). No other sources are permitted.
 </scope_fencing>
+
+<context_awareness>
+Before loading skill files, check if SKILL.digest.md variants exist.
+At >60% context, load digest variants; at >80% load SKILL.minimal.md.
+</context_awareness>
 
 ## Scope Boundaries
 
@@ -89,20 +96,26 @@ Before doing any work, read:
 ## Prerequisites
 
 1. `02-architecture-assessment.md` must exist — read for resource list and compliance requirements
-2. `00-session-state.json` must exist — read for project name, complexity, decisions
+2. Run `apex-recall show <project> --json` to verify project context exists (project name, complexity, decisions)
 
 If missing, STOP and request handoff to the appropriate prior agent.
 
-## Session State Protocol
+## Session State
 
-**Read** `.github/skills/session-resume/SKILL.digest.md` for the full protocol.
+Run `apex-recall show <project> --json` for full project context. Do not read `00-session-state.json` directly.
 
-- **Context budget**: 2 files at startup (`00-session-state.json` + `02-architecture-assessment.md`)
+- **Context budget**: Read `02-architecture-assessment.md` at startup
 - **My step**: 3_5
 - **Sub-step checkpoints**: `phase_0_4_resume_check` → `phase_1_discovery` →
   `phase_2_artifacts` → `phase_2_5_challenger` → `phase_3_gate`
-- **Resume**: If `steps["3_5"].status` is `"in_progress"`, skip to the saved `sub_step`.
-- **State writes**: Update after each phase. On completion, set `steps["3_5"].status = "complete"`.
+- **Resume**: Use the `apex-recall show` output to detect resume point.
+- **Checkpoints**: `apex-recall checkpoint <project> 3_5 <phase_name> --json`
+- **Decisions**: `apex-recall decide <project> --decision "<text>" --rationale "<why>" --step 3_5 --json`
+  Record: governance exemptions, policy waivers, allowed-location overrides.
+- **Findings**: `apex-recall finding <project> --add "<text>" --json`
+  Record: Deny-policy blockers, audit warnings, compliance gaps discovered.
+- **Review audit**: `apex-recall review-audit <project> 3_5 ... --json`
+- **On completion**: `apex-recall complete-step <project> 3_5 --json`
 
 ## Core Workflow
 
@@ -121,19 +134,60 @@ against cold-boot re-entry (e.g., subagent dispatch, resumed session, or
 challenger re-invocation) where the parent context knows the work is done but
 the current turn does not.
 
-1. Read `agent-output/{project}/00-session-state.json`.
+1. Run `apex-recall show <project> --json`.
 2. If **all** of the following are true, skip to Phase 3 (Approval Gate) and
    hand off — do NOT re-run discovery or regenerate artifacts:
-   - `steps["3_5"].status == "complete"`
+   - step `3_5` shows `status == "complete"`
    - `agent-output/{project}/04-governance-constraints.json` exists
    - `agent-output/{project}/04-governance-constraints.md` exists
    - The JSON's `discovery_status` is `"COMPLETE"`
    - The user did NOT explicitly ask for `refresh`, `re-run`, or `rediscover`
-3. Otherwise proceed to Phase 0.5.
+3. Otherwise proceed to Phase 0.45.
 
 This is the single biggest latency win when this agent is re-entered after a
 challenger review or as a subagent — both artifacts are already on disk, so
 there is nothing to do except present the gate.
+
+### Phase 0.45: Baseline Check
+
+Check whether a committed governance baseline can satisfy the request, avoiding
+live Azure calls entirely. This phase runs only if Phase 0.4 did NOT short-circuit.
+
+> Baseline freshness is branch-local: on feature branches that lag `main`, the
+> visible baseline will also lag.
+
+1. Check if `.github/data/governance-policy-baseline.json` exists.
+2. If it exists, read the target subscription ID from the project's
+   `02-architecture-assessment.md` or session state.
+3. **All** eligibility conditions must be true:
+   - The target subscription exists as a key in `subscriptions`.
+   - The target subscription is NOT in `subscriptions_skipped` or `subscriptions_excluded`.
+   - The subscription entry has `discovery_status == "COMPLETE"`.
+   - The top-level `coverage_status == "COMPLETE"` OR the target subscription
+     is individually present and complete despite partial overall coverage.
+4. If eligible, use `askQuestions` to ask the user:
+   _"A governance baseline from {date} is available for subscription {id}.
+   Use the cached baseline or run fresh live discovery?"_
+   Options: **Use baseline** (recommended) | **Run live discovery**
+5. If the user chooses baseline:
+   - Extract the subscription entry from the baseline JSON.
+   - Write it to a temporary file.
+   - Run `render_cached_governance.py`:
+
+     ```bash
+     set +H && python .github/skills/azure-governance-discovery/scripts/render_cached_governance.py \
+         --in /tmp/{project}-baseline-sub.json \
+         --out agent-output/{project}/04-governance-constraints.json \
+         --arch agent-output/{project}/02-architecture-assessment.md
+     ```
+
+   - Read the first stdout line for status JSON.
+   - Copy `.preview.md` to `04-governance-constraints.md` — treat it as freshly
+     generated. Do NOT reuse any prior annotated markdown from the agent-output folder.
+   - Proceed directly to Phase 2 (Generate Artifacts / validation).
+
+6. If the baseline file is missing, eligibility fails, or the user chooses live
+   discovery, proceed to Phase 0.5.
 
 ### Phase 0.5: Cache-First Check
 
@@ -186,6 +240,9 @@ only if the user explicitly asks to keep Defender-for-Cloud auto-assignments
    - `PARTIAL` → present the partial state to the user and ask whether to continue
    - `FAILED` → STOP and surface the error (typically `az login` needed)
 3. **Exit codes** mirror status: `0` COMPLETE, `1` PARTIAL, `2` FAILED, `3` bad args.
+4. **Record findings** (MANDATORY): For each Deny-policy blocker discovered, run:
+   `apex-recall finding <project> --add "Deny: <policy_display_name> — blocks <resource_types>" --json`
+5. **Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 3_5 phase_1_discovery --json`
 
 > **Anti-pattern — DO NOT improvise discovery**: Do NOT run `az rest`,
 > `execution_subagent`, or inline Python REST scripts. ALL Azure Policy REST
@@ -202,9 +259,9 @@ only if the user explicitly asks to keep Defender-for-Cloud auto-assignments
 > `agent-output/{project}/04-governance-constraints.json`, which discover.py
 > writes directly. Reading the tmp file wastes ~2-3 min on 920+ lines of raw data.
 
-**Auto-proceed**: After discover.py exits 0 (`COMPLETE`), proceed directly to
-Phase 2 without asking the user any questions. The only user interaction point
-is the Phase 3 Approval Gate.
+**Auto-proceed**: After discover.py or render_cached_governance.py exits 0
+(`COMPLETE`), proceed directly to Phase 2 without asking the user any questions.
+The only user interaction point is the Phase 3 Approval Gate.
 
 ### Phase 2: Generate Artifacts
 
@@ -248,6 +305,7 @@ is the Phase 3 Approval Gate.
 3. **Self-validate before challenger**: run `npm run lint:artifact-templates`, verify
    JSON parses with `python3 -m json.tool`, and confirm the JSON has `discovery_status`
    and `policies` keys. Fix any issues **before** invoking the challenger.
+4. **Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 3_5 phase_2_artifacts --json`
 
 **Policy Effect Reference**: `azure-defaults/references/policy-effect-decision-tree.md`
 
@@ -274,6 +332,8 @@ policies. Do not re-run Phase 1 between challenger passes.
 2. Write returned JSON to `agent-output/{project}/challenge-findings-governance-constraints-pass1.json`
 3. If any `must_fix` findings: batch-fix ALL findings in one edit pass.
 4. Include challenger findings summary in the Gate 2.5 presentation below
+5. **Review audit** (MANDATORY): `apex-recall review-audit <project> 3_5 --passes-executed 1 --json`
+6. **Checkpoint** (MANDATORY): `apex-recall checkpoint <project> 3_5 phase_2_5_challenger --json`
 
 ### Phase 3: Approval Gate
 
@@ -293,7 +353,8 @@ Then use `askQuestions` to gather the decision:
   2. **Refresh governance** — re-run discovery (if policies were recently changed)
   3. **Enter custom answer** — for manual overrides
 
-Update `00-session-state.json`: set `steps["3_5"].status = "complete"`.
+**On approval** (MANDATORY): `apex-recall complete-step <project> 3_5 --json`
+
 Update `agent-output/{project}/README.md` — mark Step 3_5 complete.
 
 ## Output Files
@@ -317,9 +378,15 @@ If the user provides a custom response at an approval gate, interpret it as inst
 
 ## Boundaries
 
-- **Always**: Invoke `discover.py` via `run_in_terminal`, validate the first-line JSON status, produce both `.md` and `.json`
-- **Always**: Let `discover.py` handle cache-first behaviour; pass `--refresh` only when the user asks
-- **Ask first**: Manual policy overrides
+- **Always**: Invoke `discover.py` (live) or `render_cached_governance.py`
+  (cached baseline) via `run_in_terminal`, validate the first-line JSON status,
+  produce both `.md` and `.json`
+- **Always**: Let `discover.py` handle cache-first behaviour; pass `--refresh`
+  only when the user asks
+- **Always**: When using cached baseline mode, re-render a fresh `.preview.md` —
+  never reuse prior annotated markdown from other projects or past runs
+- **Ask first**: Manual policy overrides; choice between baseline and live
+  discovery (Phase 0.45)
 - **Never**: Generate IaC code, skip discovery entirely on first run, assume policy state from best practices
 - **Never**: Re-run Phase 1 discovery on challenger feedback loops — only artifact content changes
 - **Never**: Read the full `04-governance-constraints.json` snapshot back into
@@ -369,6 +436,6 @@ counterparts) MUST:
 Unchanged behaviour (no override field) continues to hard-gate as before.
 
 **Schema**: The full shape of `04-governance-constraints.json` is defined in
-[`schemas/governance-constraints.schema.json`](../../schemas/governance-constraints.schema.json)
+[`tools/schemas/governance-constraints.schema.json`](../../tools/schemas/governance-constraints.schema.json)
 (`schema_version: governance-constraints-v1`). Emit outputs conforming to that
 schema; future validator upgrades will enforce it via AJV.
